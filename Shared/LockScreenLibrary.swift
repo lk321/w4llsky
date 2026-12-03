@@ -33,6 +33,12 @@ enum LockScreenLibrary {
     /// below posts it, so there is one path and no way to forget it.
     static let changedNotification = Notification.Name("com.personal.W4llsky.lockScreenConfigChanged")
 
+    /// The app asks, every saver view in the process answers. A saver whose main thread is
+    /// deadlocked answers nothing, which is the only way anyone can tell: see
+    /// `SystemScreenSaver.restartIfHung`.
+    static let pingNotification = Notification.Name("com.personal.W4llsky.saverPing")
+    static let pongNotification = Notification.Name("com.personal.W4llsky.saverPong")
+
     static var folder: URL {
         realHome.appendingPathComponent("Library/Application Support/W4llsky", isDirectory: true)
     }

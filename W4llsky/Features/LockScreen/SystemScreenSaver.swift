@@ -245,6 +245,61 @@ enum SystemScreenSaver {
         try? write(replacingChoices(in: store, slot: idleSlot, with: nil))
     }
 
+    private static var answered = false
+
+
+    static func restartIfHung(
+        ping: () -> Void = {
+            DistributedNotificationCenter.default().postNotificationName(
+                LockScreenLibrary.pingNotification, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        },
+        after delay: TimeInterval = 3,
+        kill: @escaping () -> Void = killSaverHosts
+    ) {
+        answered = false
+        let center = DistributedNotificationCenter.default()
+        let token = center.addObserver(forName: LockScreenLibrary.pongNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { answered = true }
+        }
+        ping()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            center.removeObserver(token)
+            if !answered { kill() }
+        }
+    }
+
+
+    private static func killSaverHosts() {
+        let lsof = Process()
+        lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        lsof.arguments = ["-c", "legacyScreenSaver", "-Fpn"]
+        let output = Pipe()
+        lsof.standardOutput = output
+        lsof.standardError = FileHandle.nullDevice
+        guard (try? lsof.run()) != nil else { return }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        lsof.waitUntilExit()
+
+        for pid in saverHosts(inLsofOutput: String(decoding: data, as: UTF8.self)) {
+            Darwin.kill(pid, SIGKILL)
+        }
+    }
+
+    static func saverHosts(inLsofOutput output: String) -> Set<pid_t> {
+        let binary = "\(ScreenSaverInstaller.bundleName)/Contents/MacOS/W4llsky"
+        var pid: pid_t?
+        var hosts = Set<pid_t>()
+        for line in output.split(separator: "\n") {
+            if line.hasPrefix("p") {
+                pid = pid_t(line.dropFirst())
+            } else if line.hasPrefix("n"), line.hasSuffix(binary), let pid {
+                hosts.insert(pid)
+            }
+        }
+        return hosts
+    }
+
     // MARK: - Store reading
 
     private static var storeURL: URL {
