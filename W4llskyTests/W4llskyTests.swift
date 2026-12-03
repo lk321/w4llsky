@@ -99,6 +99,55 @@ final class SaverPlaybackTests: XCTestCase {
     }
 }
 
+final class HungSaverTests: XCTestCase {
+    @MainActor
+    func testRestartsASaverThatNeverAnswers() {
+        let killed = expectation(description: "saver killed")
+        SystemScreenSaver.restartIfHung(ping: {}, after: 0.2, kill: { killed.fulfill() })
+        wait(for: [killed], timeout: 2)
+    }
+
+    @MainActor
+    func testLeavesASaverThatAnswers() {
+        let killed = expectation(description: "saver killed")
+        killed.isInverted = true
+        SystemScreenSaver.restartIfHung(ping: {
+            DistributedNotificationCenter.default().postNotificationName(
+                LockScreenLibrary.pongNotification, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        }, after: 0.5, kill: { killed.fulfill() })
+        wait(for: [killed], timeout: 1.5)
+    }
+
+    @MainActor
+    func testKillsOnlyTheProcessThatMapsOurSaver() {
+        let ours = "/Users/x/Library/Screen Savers/W4llsky.saver/Contents/MacOS/W4llsky"
+        let output = """
+        p100
+        n/System/Library/Frameworks/ScreenSaver.framework/PlugIns/legacyScreenSaver.appex/Contents/MacOS/legacyScreenSaver
+        n/Users/x/Library/Screen Savers/Other.saver/Contents/MacOS/Other
+        p200
+        n/System/Library/Frameworks/ScreenSaver.framework/PlugIns/legacyScreenSaver.appex/Contents/MacOS/legacyScreenSaver
+        n\(ours)
+        n/Users/x/Library/Application Support/W4llsky/LockScreen.mp4
+        """
+        XCTAssertEqual(SystemScreenSaver.saverHosts(inLsofOutput: output), [200])
+        XCTAssertEqual(SystemScreenSaver.saverHosts(inLsofOutput: ""), [])
+    }
+}
+
+final class WallpaperLayerTests: XCTestCase {
+    @MainActor
+    func testGeometryNeverAnimatesIntoPlace() {
+        let view = WallpaperContentView(videoLayer: AVPlayerLayer())
+        for layer in [view.videoLayer as CALayer, view.backdropLayer] {
+            for key in ["bounds", "position"] {
+                XCTAssertTrue(layer.actions?[key] is NSNull, "\(key) would animate")
+            }
+        }
+    }
+}
+
 /// Battery Saver fires only on battery, and never on a Mac without one.
 final class BatteryThresholdTests: XCTestCase {
     typealias R = BatteryMonitor.Reading

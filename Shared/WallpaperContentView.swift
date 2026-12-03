@@ -33,6 +33,9 @@ final class WallpaperContentView: NSView {
         backdropLayer.contentsGravity = .resizeAspectFill
         backdropLayer.masksToBounds = true
         backdropLayer.isHidden = true
+        for sublayer in [backdropLayer, videoLayer as CALayer] {
+            sublayer.actions = Self.noGeometryAnimation
+        }
 
         layer?.addSublayer(backdropLayer)
         layer?.addSublayer(videoLayer)
@@ -56,12 +59,18 @@ final class WallpaperContentView: NSView {
         syncLayers()
     }
 
+    /// Resolution/arrangement changes would otherwise animate the layers into place over
+    /// ~0.25s, which reads as a glitch on a wallpaper. Per-layer `actions` rather than a
+    /// `CATransaction.setDisableActions`: an outermost explicit transaction commits
+    /// *synchronously*, and in the saver that commit deadlocked inside QuartzCore
+    /// (`CA::Context::send_deferrals` against `CA::Fence::Observer`) with the lock
+    /// screen's fence in flight, which left the lock screen black until the process died.
+    static let noGeometryAnimation: [String: CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull(),
+    ]
+
     private func syncLayers() {
         let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
-        // Resolution/arrangement changes would otherwise animate the layers into
-        // place over ~0.25s, which reads as a glitch on a wallpaper.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         for sublayer in [backdropLayer, videoLayer as CALayer] {
             sublayer.contentsScale = scale
         }
@@ -72,6 +81,5 @@ final class WallpaperContentView: NSView {
             dx: bounds.width * (1 - videoZoom) / 2,
             dy: bounds.height * (1 - videoZoom) / 2
         )
-        CATransaction.commit()
     }
 }

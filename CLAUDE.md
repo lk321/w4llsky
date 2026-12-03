@@ -374,6 +374,47 @@ twelve times in one lock — because an `AVPlayerLayer` renders nothing into a b
 context. And macOS stops a wallpaper it cannot see *completely*: with the desktop covered
 by ordinary windows the saver's decode pipelines drop to zero, whoever is covering it.
 
+### A hung saver is a black lock screen (and "Test Now" too)
+
+The longest-lived black lock screen was not a decision bug at all: `legacyScreenSaver`
+had its **main thread deadlocked inside QuartzCore for 14 days** (0% CPU, 363 MB,
+the *previous* video still open, no log line from `com.personal.W4llsky.saver` ever
+again). Everything WallpaperAgent asked of it, including every lock and "Test Now",
+landed in a process that could never answer. `sample <pid>` showed it:
+
+```
+main: startAnimation → syncPlayback → hideStill → -[NSViewBackingLayer setContents:]
+      → CA::Transaction::commit → CA::Context::send_deferrals → pthread_mutex_lock (stuck)
+CA::Fence::Observer: send_deferrals → ~DeferredEncoder → -[CAAnimation dealloc] → os_unfair_lock (stuck)
+14 × NSProcessInfoNotifyThermalState → NSOperation waitUntilFinished   (SystemPressure's
+      queue: .main observer, piling up behind the dead main thread)
+```
+
+The trigger is a **synchronous Core Animation commit on the main thread while the lock
+screen's fence is in flight**. `NSViewBackingLayer.setContents:` does one, and so does any
+outermost explicit `CATransaction.begin()/commit()`. Both are gone from the saver's path:
+the frozen frame lives on its own plain `stillLayer` (never the view's backing layer), and
+`WallpaperContentView.syncLayers` turns geometry animation off through each layer's
+`actions` instead of a transaction. Don't reintroduce either, here or in `Shared/`.
+
+The deadlock itself is Apple's and the race was not reproduced, so removing the trigger is
+not the guarantee. The guarantee is `SystemScreenSaver.restartIfHung`: on launch, lock and
+unlock the app posts `LockScreenLibrary.pingNotification`, every saver view answers with
+`pongNotification` (2–12 ms measured), and if none does within 3s the app SIGKILLs the
+`legacyScreenSaver` that has `W4llsky.saver` mapped (found by the mapped file's *name*:
+after an update the old process maps the replaced file, which `lsof <path>` no longer
+matches). WallpaperAgent respawns it at once. A hang now costs one black lock, not all of
+them. Verified end to end: the old-code saver (which can't pong) was killed ~3s after the
+new app launched and replaced by one running the new binary; a healthy saver kept its pid
+across two lock cycles.
+
+When the lock screen is black and the saver's last log line is old, `sample <pid>` before
+anything else: a hung main thread explains "Test Now is black too".
+
+`SharedDecodeTests.testSwitchingSetupsLeavesNothingBehind` fails on a clean HEAD on
+macOS 26.6 (`NSApp.windows` 124 vs 4 after 30 switches). Not investigated, and unrelated to
+this; don't read it as a regression.
+
 ### One choice, one slot
 
 WallpaperAgent builds and animates a live wallpaper for **every** slot our saver is

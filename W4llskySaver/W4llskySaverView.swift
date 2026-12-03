@@ -29,6 +29,12 @@ final class W4llskySaverView: ScreenSaverView {
     /// decoder shared per process, a view that plays without being asked costs one layer.
     private var isStopped = false
     private var still: Task<Void, Never>?
+    private let stillLayer: CALayer = {
+        let layer = CALayer()
+        layer.zPosition = -1
+        layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return layer
+    }()
     private var lastDecision: SaverPlayback?
 
     /// How many views WallpaperAgent has animating in this process, against how many
@@ -49,6 +55,8 @@ final class W4llskySaverView: ScreenSaverView {
         animationTimeInterval = 1
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
+        stillLayer.frame = bounds
+        layer?.addSublayer(stillLayer)
         autoresizesSubviews = true
 
         config = LockScreenLibrary.load()
@@ -87,11 +95,22 @@ final class W4llskySaverView: ScreenSaverView {
             name: LockScreenLibrary.changedNotification, object: nil,
             suspensionBehavior: .deliverImmediately
         )
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(pinged),
+            name: LockScreenLibrary.pingNotification, object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
         // WallpaperAgent stops us on display sleep and is meant to start us on wake, but
         // its start is exactly the message that has been seen to get lost.
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(screensWoke),
             name: NSWorkspace.screensDidWakeNotification, object: nil
+        )
+    }
+
+    @objc private func pinged() {
+        DistributedNotificationCenter.default().postNotificationName(
+            LockScreenLibrary.pongNotification, object: nil, userInfo: nil, deliverImmediately: true
         )
     }
 
@@ -166,6 +185,7 @@ final class W4llskySaverView: ScreenSaverView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        stillLayer.frame = bounds
         syncPlayback()
         player?.updatePresentation() // a size change can flip fill vs. letterbox
     }
@@ -222,7 +242,7 @@ final class W4llskySaverView: ScreenSaverView {
     /// ponytail: `.smart` and `.auto` freeze as a plain fill, and the frame is black for the
     /// ~0.1s it takes to decode; neither is worth keeping a decoder alive for.
     private func showStill(at position: Double?) {
-        guard still == nil, layer?.contents == nil, let config else { return }
+        guard still == nil, stillLayer.contents == nil, let config else { return }
         let seconds = position ?? LockScreenLibrary.loadPlayhead()?.position ?? 1
         // Points, not pixels: a Retina-sized frame weighs as much as the paused decoder it
         // replaces, and saving memory is the point. A still behind the clock can be soft.
@@ -232,8 +252,8 @@ final class W4llskySaverView: ScreenSaverView {
         still = Task { [weak self] in
             let image = await VideoPresentation.frame(of: asset, at: seconds, maxSize: size)
             guard let self, !Task.isCancelled else { return }
-            self.layer?.contentsGravity = gravity
-            self.layer?.contents = image
+            self.stillLayer.contentsGravity = gravity
+            self.stillLayer.contents = image
             self.still = nil
         }
     }
@@ -241,7 +261,7 @@ final class W4llskySaverView: ScreenSaverView {
     private func hideStill() {
         still?.cancel()
         still = nil
-        layer?.contents = nil
+        stillLayer.contents = nil
     }
 
     /// Releasing the player is what frees the decoder — setting its rate to 0 does not.

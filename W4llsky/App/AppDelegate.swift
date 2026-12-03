@@ -116,6 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar?.onPowerSettingsChanged = { [weak self] in self?.powerChanged() }
         refreshLockHotKey()
         menuBar?.onLockSetupChanged = { [weak self] in self?.lockSetupChanged() }
+        reviveSaverIfHung()
+    }
+
+    private func reviveSaverIfHung() {
+        guard !isTestHost, LockScreenLibrary.hasVideo else { return }
+        SystemScreenSaver.restartIfHung()
     }
 
     /// Hands the saver's pause back while nothing of ours is drawing. Only a clean quit
@@ -138,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// which is where the lock screen's copy got to.
     private func screenLockChanged(locked: Bool) {
         isScreenLocked = locked
+        reviveSaverIfHung()
         let lockVideo = VideoPipeline.existing(for: LockScreenLibrary.videoURL)
         if locked {
             if let lockVideo, !isTestHost {
